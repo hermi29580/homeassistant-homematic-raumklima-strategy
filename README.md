@@ -13,6 +13,10 @@ Jede Kachel zeigt:
 
 Ein Tippen auf die Kachel öffnet die Klimasteuerung des Raums. Weitere Abhängigkeiten gibt es nicht.
 
+![Beispiel: Heizungsansicht mit vier Etagen](docs/screenshot.png)
+
+Der orange Rand und der orange Balken zeigen Räume, in denen gerade geheizt wird.
+
 ## Installation
 
 ### Über HACS (benutzerdefiniertes Repository)
@@ -39,6 +43,22 @@ views:
     strategy:
       type: custom:homematic
 ```
+
+### Empfohlene Konfiguration für Homematic(IP) Local
+
+Bei der Integration *Homematic(IP) Local* enthalten die Namen der Ventil-Entitäten meist **„Heizen“**
+(Heizkörperthermostate) bzw. **„Heizkreislauf“** (Kanäle des Fußbodenheizungscontrollers).
+Dafür passt dieses Muster:
+
+```yaml
+    strategy:
+      type: custom:homematic
+      ventil_muster: heizen|heizkreislauf
+      feuchte_max: 60
+```
+
+Der Vergleich ignoriert Groß- und Kleinschreibung und prüft Entity-ID und Anzeigename.
+Prüfe mit `debug: true`, ob in jedem Raum die richtigen Ventile erkannt werden.
 
 ## Optionen
 
