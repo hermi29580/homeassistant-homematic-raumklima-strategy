@@ -13,7 +13,7 @@ Jede Kachel zeigt:
 
 Ein Tippen auf die Kachel öffnet die Klimasteuerung des Raums. Weitere Abhängigkeiten gibt es nicht.
 
-![Beispiel: Heizungsansicht mit vier Etagen](docs/screenshot.png)
+![Beispiel: Heizungsansicht mit vier Etagen](https://raw.githubusercontent.com/hermi29580/homeassistant-homematic-raumklima-strategy/main/docs/screenshot.png)
 
 Der orange Rand und der orange Balken zeigen Räume, in denen gerade geheizt wird.
 
