@@ -22,7 +22,7 @@ Darüber steht eine Bannerkarte mit
 
 Ein Tippen auf das Wetter öffnet die Wetterdetails.
 
-![Beispiel: Heizungsansicht mit vier Etagen](https://raw.githubusercontent.com/hermi29580/homeassistant-homematic-raumklima-strategy/main/docs/screenshot.png)
+![Beispiel: Heizungsansicht mit Bannerkarte und vier Etagen](https://raw.githubusercontent.com/hermi29580/homeassistant-homematic-raumklima-strategy/main/docs/screenshot.png)
 
 Der orange Rand und der orange Balken zeigen Räume, in denen gerade geheizt wird.
 
