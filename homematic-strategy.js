@@ -6,7 +6,7 @@
  * Installation:
  *   1. Datei nach /config/www/homematic-strategy.js kopieren
  *   2. Einstellungen → Dashboards → ⋮ → Ressourcen:
- *        URL: /local/homematic-strategy.js?v=6   Typ: JavaScript-Modul
+ *        URL: /local/homematic-strategy.js?v=6.1   Typ: JavaScript-Modul
  *   3. View im Dashboard (Raw-Editor):
  *        views:
  *          - title: Heizung
@@ -18,7 +18,7 @@
  *              # feuchte_max: 60  ← Feuchte darüber wird rot angezeigt
  */
 
-const VERSION = "6";
+const VERSION = "6.1";
 const DE1 = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -180,7 +180,8 @@ const FC_BITS = { daily: 1, hourly: 2, twice_daily: 4 };
 
 const BANNER_STYLE = `
   :host { display: block; }
-  ha-card { box-sizing: border-box; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  ha-card { box-sizing: border-box; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
+            container-type: inline-size; }
   .kopf { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .ico { flex: none; width: 32px; height: 32px; border-radius: 50%;
          display: flex; align-items: center; justify-content: center;
@@ -189,24 +190,29 @@ const BANNER_STYLE = `
   .name { flex: 1 1 auto; min-width: 0; font-size: 15px; font-weight: 500; color: var(--primary-text-color);
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .info { text-align: right; font-size: 11px; line-height: 14px; white-space: nowrap; color: var(--secondary-text-color); }
-  .jetzt { display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; }
+  .jetzt { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "links fc sonne";
+           align-items: center; gap: 8px 16px; cursor: pointer; }
   .jetzt[hidden] { display: none; }
-  .links { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .links { grid-area: links; display: flex; align-items: center; gap: 12px; min-width: 0; }
   .wico { --mdc-icon-size: 40px; color: var(--primary-color); display: flex; }
   .temp { font-size: 32px; font-weight: 300; line-height: 1; color: var(--primary-text-color); white-space: nowrap; }
   .temp .einheit { font-size: 15px; vertical-align: top; margin-left: 2px; opacity: 0.6; }
   .zustand { font-size: 13px; color: var(--secondary-text-color); margin-top: 3px; white-space: nowrap; }
-  .sonne { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
+  .sonne { grid-area: sonne; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
   .sonne div { display: flex; align-items: center; justify-content: flex-end; gap: 4px; line-height: 16px; white-space: nowrap; }
   .sonne ha-icon { --mdc-icon-size: 16px; display: flex; }
-  .fc { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px;
-        border-top: 1px solid var(--divider-color); padding-top: 10px; }
+  .fc { grid-area: fc; display: flex; justify-content: center; gap: 18px; min-width: 0; }
   .fc[hidden] { display: none; }
-  .tag { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
-  .tag .t { font-size: 11px; color: var(--secondary-text-color); }
-  .tag ha-icon { --mdc-icon-size: 22px; color: var(--primary-text-color); display: flex; }
-  .tag .w { font-size: 12px; color: var(--primary-text-color); white-space: nowrap; }
+  .tag { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .tag .t { font-size: 10px; line-height: 12px; color: var(--secondary-text-color); }
+  .tag ha-icon { --mdc-icon-size: 18px; color: var(--secondary-text-color); display: flex; }
+  .tag .w { font-size: 11px; line-height: 13px; color: var(--primary-text-color); white-space: nowrap; }
   .tag .w span { color: var(--secondary-text-color); }
+  /* schmale Karte (Handy): Vorhersage in eigene Zeile darunter */
+  @container (max-width: 520px) {
+    .jetzt { grid-template-columns: 1fr auto; grid-template-areas: "links sonne" "fc fc"; }
+    .fc { justify-content: space-between; gap: 4px; border-top: 1px solid var(--divider-color); padding-top: 8px; }
+  }
 `;
 
 const zeit = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -225,9 +231,9 @@ class HomematicBannerCard extends HTMLElement {
           <div class="jetzt" hidden>
             <div class="links"><ha-icon class="wico"></ha-icon>
               <div><div class="temp"></div><div class="zustand"></div></div></div>
+            <div class="fc" hidden></div>
             <div class="sonne"></div>
           </div>
-          <div class="fc" hidden></div>
         </ha-card>`;
       this.shadowRoot.querySelector(".jetzt").addEventListener("click", () => {
         if (!this._config.wetter) return;
