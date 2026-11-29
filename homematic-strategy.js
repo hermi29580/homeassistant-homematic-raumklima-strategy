@@ -6,7 +6,7 @@
  * Installation:
  *   1. Datei nach /config/www/homematic-strategy.js kopieren
  *   2. Einstellungen → Dashboards → ⋮ → Ressourcen:
- *        URL: /local/homematic-strategy.js?v=5   Typ: JavaScript-Modul
+ *        URL: /local/homematic-strategy.js?v=6   Typ: JavaScript-Modul
  *   3. View im Dashboard (Raw-Editor):
  *        views:
  *          - title: Heizung
@@ -18,7 +18,7 @@
  *              # feuchte_max: 60  ← Feuchte darüber wird rot angezeigt
  */
 
-const VERSION = "5";
+const VERSION = "6";
 const DE1 = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -166,6 +166,184 @@ class HomematicRaumCard extends HTMLElement {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Banner: Wetter, Vorhersage, Sonne, Heizungsübersicht               */
+/* ------------------------------------------------------------------ */
+const WETTER_ICONS = {
+  "clear-night": "mdi:weather-night", cloudy: "mdi:weather-cloudy", exceptional: "mdi:alert-circle-outline",
+  fog: "mdi:weather-fog", hail: "mdi:weather-hail", lightning: "mdi:weather-lightning",
+  "lightning-rainy": "mdi:weather-lightning-rainy", partlycloudy: "mdi:weather-partly-cloudy",
+  pouring: "mdi:weather-pouring", rainy: "mdi:weather-rainy", snowy: "mdi:weather-snowy",
+  "snowy-rainy": "mdi:weather-snowy-rainy", sunny: "mdi:weather-sunny", windy: "mdi:weather-windy",
+  "windy-variant": "mdi:weather-windy-variant",
+};
+const FC_BITS = { daily: 1, hourly: 2, twice_daily: 4 };
+
+const BANNER_STYLE = `
+  :host { display: block; }
+  ha-card { box-sizing: border-box; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .kopf { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .ico { flex: none; width: 32px; height: 32px; border-radius: 50%;
+         display: flex; align-items: center; justify-content: center;
+         background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.15);
+         color: var(--primary-color); --mdc-icon-size: 18px; }
+  .name { flex: 1 1 auto; min-width: 0; font-size: 15px; font-weight: 500; color: var(--primary-text-color);
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .info { text-align: right; font-size: 11px; line-height: 14px; white-space: nowrap; color: var(--secondary-text-color); }
+  .jetzt { display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; }
+  .jetzt[hidden] { display: none; }
+  .links { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .wico { --mdc-icon-size: 40px; color: var(--primary-color); display: flex; }
+  .temp { font-size: 32px; font-weight: 300; line-height: 1; color: var(--primary-text-color); white-space: nowrap; }
+  .temp .einheit { font-size: 15px; vertical-align: top; margin-left: 2px; opacity: 0.6; }
+  .zustand { font-size: 13px; color: var(--secondary-text-color); margin-top: 3px; white-space: nowrap; }
+  .sonne { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
+  .sonne div { display: flex; align-items: center; justify-content: flex-end; gap: 4px; line-height: 16px; white-space: nowrap; }
+  .sonne ha-icon { --mdc-icon-size: 16px; display: flex; }
+  .fc { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px;
+        border-top: 1px solid var(--divider-color); padding-top: 10px; }
+  .fc[hidden] { display: none; }
+  .tag { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+  .tag .t { font-size: 11px; color: var(--secondary-text-color); }
+  .tag ha-icon { --mdc-icon-size: 22px; color: var(--primary-text-color); display: flex; }
+  .tag .w { font-size: 12px; color: var(--primary-text-color); white-space: nowrap; }
+  .tag .w span { color: var(--secondary-text-color); }
+`;
+
+const zeit = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+const istHeute = (d) => new Date(d).toDateString() === new Date().toDateString();
+
+class HomematicBannerCard extends HTMLElement {
+  setConfig(config) {
+    this._config = { titel: "Heizung", vorhersage: "daily", vorhersage_anzahl: 5, raeume: [], ...config };
+    this._sig = null;
+    this._stopSub();
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: "open" });
+      this.shadowRoot.innerHTML = `<style>${BANNER_STYLE}</style>
+        <ha-card>
+          <div class="kopf"><span class="ico"><ha-icon></ha-icon></span><span class="name"></span><div class="info"></div></div>
+          <div class="jetzt" hidden>
+            <div class="links"><ha-icon class="wico"></ha-icon>
+              <div><div class="temp"></div><div class="zustand"></div></div></div>
+            <div class="sonne"></div>
+          </div>
+          <div class="fc" hidden></div>
+        </ha-card>`;
+      this.shadowRoot.querySelector(".jetzt").addEventListener("click", () => {
+        if (!this._config.wetter) return;
+        this.dispatchEvent(new CustomEvent("hass-more-info", {
+          detail: { entityId: this._config.wetter }, bubbles: true, composed: true }));
+      });
+    }
+    if (this._hass) { this._subscribe(); this._render(); }
+  }
+
+  set hass(hass) { this._hass = hass; this._subscribe(); this._render(); }
+  connectedCallback() { this._subscribe(); }
+  disconnectedCallback() { this._stopSub(); }
+  getCardSize() { return 4; }
+  getGridOptions() { return { columns: "full", rows: "auto" }; }
+
+  _stopSub() {
+    if (this._sub) this._sub.then((u) => u && u()).catch(() => {});
+    this._sub = null;
+    this._fc = null;
+    this._subFehler = false;
+  }
+
+  // Vorhersage per WebSocket abonnieren (weather/subscribe_forecast)
+  _subscribe() {
+    const c = this._config, h = this._hass;
+    if (this._sub || this._subFehler || !c?.wetter || !h?.connection || !this.isConnected) return;
+    const st = h.states[c.wetter];
+    if (!st) return;
+    const sf = st.attributes.supported_features || 0;
+    const typ = (sf & FC_BITS[c.vorhersage]) ? c.vorhersage
+      : ["daily", "twice_daily", "hourly"].find((t) => sf & FC_BITS[t]);
+    if (!typ) return;
+    this._fcTyp = typ;
+    this._sub = h.connection.subscribeMessage((ev) => {
+      this._fc = ev.forecast || [];
+      this._sig = null;
+      this._render();
+    }, { type: "weather/subscribe_forecast", entity_id: c.wetter, forecast_type: typ })
+      .catch((err) => {
+        console.warn("homematic-banner: Vorhersage nicht verfügbar", err);
+        this._sub = null;
+        this._subFehler = true;
+        return null;
+      });
+  }
+
+  _render() {
+    const h = this._hass, c = this._config;
+    if (!h || !c || !this.shadowRoot) return;
+    const ids = [c.wetter, c.aussentemperatur, "sun.sun",
+      ...c.raeume.flatMap((r) => [r.klima, ...(r.ventile || [])])].filter(Boolean);
+    const sig = [...ids.map((id) => h.states[id]), this._fc, Math.floor(Date.now() / 60000)];
+    if (this._sig && sig.every((s, i) => s === this._sig[i])) return;
+    this._sig = sig;
+
+    const $ = (q) => this.shadowRoot.querySelector(q);
+    $(".ico ha-icon").setAttribute("icon", c.icon || "mdi:radiator");
+    $(".name").textContent = c.titel;
+
+    // Heizungsübersicht
+    let heizen = 0, gesamt = 0, fSum = 0, fAnz = 0;
+    for (const r of c.raeume) {
+      const k = h.states[r.klima];
+      if (!k) continue;
+      gesamt++;
+      const v = (r.ventile || []).map((id) => ventilProzent(h.states[id])).filter((x) => x !== null);
+      if (k.attributes.hvac_action === "heating" || (k.state !== "off" && v.some((x) => x > 0))) heizen++;
+      const fSt = r.feuchte && h.states[r.feuchte];
+      const f = parseFloat(fSt ? fSt.state : (k.attributes.current_humidity ?? k.attributes.humidity));
+      if (!isNaN(f)) { fSum += f; fAnz++; }
+    }
+    const info = [];
+    if (gesamt) info.push(`${heizen} von ${gesamt} ${gesamt === 1 ? "Raum heizt" : "Räumen heizen"}`);
+    if (fAnz) info.push(`Ø ${Math.round(fSum / fAnz)} % Luftfeuchte`);
+    $(".info").innerHTML = info.map((z) => `<div>${esc(z)}</div>`).join("");
+
+    // aktuelles Wetter
+    const w = c.wetter && h.states[c.wetter];
+    const aSt = c.aussentemperatur && h.states[c.aussentemperatur];
+    const t = parseFloat(aSt ? aSt.state : w?.attributes?.temperature);
+    const sun = h.states["sun.sun"];
+    $(".jetzt").hidden = !w && !aSt && !sun;
+    $(".wico").setAttribute("icon", WETTER_ICONS[w?.state] || "mdi:thermometer");
+    $(".temp").innerHTML = isNaN(t) ? "–" : t.toLocaleString("de-DE", DE1) + '<span class="einheit">°C</span>';
+    $(".zustand").textContent = w ? (h.formatEntityState ? h.formatEntityState(w) : w.state) : "Außen";
+
+    // Sonnenauf- und -untergang, in zeitlicher Reihenfolge
+    const s = [];
+    if (sun?.attributes?.next_rising) s.push({ t: sun.attributes.next_rising, icon: "mdi:weather-sunset-up" });
+    if (sun?.attributes?.next_setting) s.push({ t: sun.attributes.next_setting, icon: "mdi:weather-sunset-down" });
+    s.sort((a, b) => new Date(a.t) - new Date(b.t));
+    $(".sonne").innerHTML = s.map((x) =>
+      `<div><ha-icon icon="${x.icon}"></ha-icon><span>${istHeute(x.t) ? "" : "morgen "}${zeit(x.t)}</span></div>`).join("");
+
+    // Vorhersage
+    const fc = (this._fc || []).slice(0, Number(c.vorhersage_anzahl) || 5);
+    $(".fc").hidden = !fc.length;
+    $(".fc").innerHTML = fc.map((f, i) => {
+      let label;
+      if (this._fcTyp === "hourly") label = new Date(f.datetime).getHours() + " Uhr";
+      else if (this._fcTyp === "twice_daily")
+        label = new Date(f.datetime).toLocaleDateString("de-DE", { weekday: "short" }).replace(".", "") +
+          (f.is_daytime === false ? " Nacht" : "");
+      else label = i === 0 && istHeute(f.datetime) ? "Heute"
+        : new Date(f.datetime).toLocaleDateString("de-DE", { weekday: "short" }).replace(".", "");
+      const hi = f.temperature != null ? Math.round(f.temperature) + "°" : "";
+      const lo = f.templow != null ? ` <span>${Math.round(f.templow)}°</span>` : "";
+      return `<div class="tag"><span class="t">${esc(label)}</span>
+        <ha-icon icon="${WETTER_ICONS[f.condition] || "mdi:weather-cloudy"}"></ha-icon>
+        <span class="w">${hi}${lo}</span></div>`;
+    }).join("");
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /*  View-Strategie                                                     */
 /* ------------------------------------------------------------------ */
 const FLOOR_ICONS = { "-1": "mdi:home-floor-negative-1", 0: "mdi:home-floor-0", 1: "mdi:home-floor-1",
@@ -182,6 +360,7 @@ class HomematicViewStrategy extends HTMLElement {
       ausschliessen: [],                    // Bereich-IDs ausblenden
       raeume: {},                           // manuelle Zuordnung je Bereich-ID
       debug: false,
+      banner: true,                         // Wetter-/Übersichtskarte oben
       ...config,
     };
     const re = new RegExp(opt.ventil_muster, "i");
@@ -261,6 +440,25 @@ class HomematicViewStrategy extends HTMLElement {
         areas.filter((a) => a.floor_id === f.floor_id)));
     sections.push(section("Weitere Räume", "mdi:home", areas.filter((a) => !a.floor_id)));
 
+    if (opt.banner !== false) {
+      const raeume = sections.filter(Boolean).flatMap((s) => s.cards)
+        .filter((k) => k.type === "custom:homematic-raum")
+        .map((k) => ({ klima: k.klima, ventile: k.ventile, feuchte: k.feuchte }));
+      const wetterIds = Object.keys(hass.states).filter((id) => id.startsWith("weather."));
+      const wetter = opt.wetter || wetterIds.find((id) => /home/.test(id)) || wetterIds[0];
+      const banner = {
+        type: "custom:homematic-banner",
+        titel: opt.titel ?? opt.title ?? "Heizung",
+        raeume,
+        grid_options: { columns: "full" },
+      };
+      if (wetter) banner.wetter = wetter;
+      if (opt.aussentemperatur) banner.aussentemperatur = opt.aussentemperatur;
+      if (opt.vorhersage) banner.vorhersage = opt.vorhersage;
+      if (opt.vorhersage_anzahl) banner.vorhersage_anzahl = opt.vorhersage_anzahl;
+      sections.unshift({ type: "grid", column_span: opt.max_spalten, cards: [banner] });
+    }
+
     if (opt.debug) {
       sections.push({
         type: "grid",
@@ -280,9 +478,12 @@ class HomematicViewStrategy extends HTMLElement {
 }
 
 if (!customElements.get("homematic-raum")) customElements.define("homematic-raum", HomematicRaumCard);
+if (!customElements.get("homematic-banner")) customElements.define("homematic-banner", HomematicBannerCard);
 if (!customElements.get("ll-strategy-view-homematic"))
   customElements.define("ll-strategy-view-homematic", HomematicViewStrategy);
 
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "homematic-raum", name: "Homematic Raum", description: "Raumklima-Kachel" });
+window.customCards.push(
+  { type: "homematic-raum", name: "Homematic Raum", description: "Raumklima-Kachel" },
+  { type: "homematic-banner", name: "Homematic Banner", description: "Wetter, Vorhersage, Sonne und Heizungsübersicht" });
 console.info(`%c HOMEMATIC-STRATEGY %c v${VERSION} `, "background:#03a9f4;color:#fff", "");

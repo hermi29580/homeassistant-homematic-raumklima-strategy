@@ -13,6 +13,15 @@ Jede Kachel zeigt:
 
 Ein Tippen auf die Kachel öffnet die Klimasteuerung des Raums. Weitere Abhängigkeiten gibt es nicht.
 
+Darüber steht eine Bannerkarte mit
+
+- aktuellem Wetter und Außentemperatur
+- Vorhersage für die nächsten Tage (oder Stunden)
+- Sonnenauf- und Sonnenuntergang
+- Übersicht: wie viele Räume gerade heizen und die durchschnittliche Luftfeuchtigkeit
+
+Ein Tippen auf das Wetter öffnet die Wetterdetails.
+
 ![Beispiel: Heizungsansicht mit vier Etagen](https://raw.githubusercontent.com/hermi29580/homeassistant-homematic-raumklima-strategy/main/docs/screenshot.png)
 
 Der orange Rand und der orange Balken zeigen Räume, in denen gerade geheizt wird.
@@ -29,7 +38,7 @@ Der orange Rand und der orange Balken zeigen Räume, in denen gerade geheizt wir
 
 1. `homematic-strategy.js` nach `/config/www/` kopieren
 2. Einstellungen → Dashboards → ⋮ → **Ressourcen** → hinzufügen:
-   `/local/homematic-strategy.js?v=5`, Typ **JavaScript-Modul**
+   `/local/homematic-strategy.js?v=6`, Typ **JavaScript-Modul**
 
 ## Verwendung
 
@@ -60,6 +69,22 @@ Dafür passt dieses Muster:
 Der Vergleich ignoriert Groß- und Kleinschreibung und prüft Entity-ID und Anzeigename.
 Prüfe mit `debug: true`, ob in jedem Raum die richtigen Ventile erkannt werden.
 
+### Bannerkarte
+
+Die Bannerkarte nimmt automatisch die erste `weather.*`-Entität (bevorzugt eine mit „home“ im Namen,
+z. B. `weather.forecast_home` von Met.no). Hast du einen eigenen Außenfühler, zeigt die Karte dessen Wert:
+
+```yaml
+    strategy:
+      type: custom:homematic
+      wetter: weather.forecast_home
+      aussentemperatur: sensor.aussen_temperatur
+      vorhersage: daily          # daily, hourly oder twice_daily
+      vorhersage_anzahl: 5
+```
+
+Sonnenauf- und -untergang kommen aus `sun.sun`. Mit `banner: false` blendest du die Karte aus.
+
 ## Optionen
 
 | Option | Standard | Beschreibung |
@@ -71,6 +96,12 @@ Prüfe mit `debug: true`, ob in jedem Raum die richtigen Ventile erkannt werden.
 | `etagen_aufsteigend` | `false` | `true` sortiert die Etagen von unten nach oben |
 | `ausschliessen` | `[]` | Bereich-IDs, die nicht angezeigt werden |
 | `raeume` | `{}` | Manuelle Zuordnung je Bereich-ID (siehe unten) |
+| `banner` | `true` | Bannerkarte mit Wetter, Vorhersage, Sonne und Übersicht |
+| `titel` | `Heizung` | Titel der Bannerkarte |
+| `wetter` | automatisch | Wetter-Entität für Banner und Vorhersage |
+| `aussentemperatur` | – | Eigener Außentemperatursensor statt der Temperatur der Wetter-Entität |
+| `vorhersage` | `daily` | Art der Vorhersage: `daily`, `hourly` oder `twice_daily` |
+| `vorhersage_anzahl` | `5` | Anzahl der Vorhersage-Einträge |
 | `debug` | `false` | Zeigt eine Tabelle mit den erkannten Entitäten je Raum |
 
 ### Manuelle Zuordnung je Raum
